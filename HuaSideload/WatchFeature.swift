@@ -43,6 +43,7 @@ extension WatchFeature {
 @MainActor
 protocol WatchFeatureHost: AnyObject {
     var isPaired: Bool { get }
+    func sendFile(_ data: [UInt8], name: String, to package: String) async throws
     // Bridge for messaging a watch app (the package must belong to a .bin bundled in the app)
     func bridge(for package: String) -> WatchAppBridge?
     // The two lines, play/pause icon and volume (percent) on the watch's built-in music screen

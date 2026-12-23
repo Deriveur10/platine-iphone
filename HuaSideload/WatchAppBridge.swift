@@ -7,13 +7,13 @@ import Foundation
 final class WatchAppBridge {
     // Watch apps address their messages to this package: the iPhone app's bundle ID
     // (on the watch side build-watch-app.sh writes it in place of __HUASIDELOAD_PHONE_PACKAGE__)
-    static var phonePackage: String { Bundle.main.bundleIdentifier ?? "huasideload" }
+    static var phonePackage: String { "com.perso.platine.iphone" }
     // Arbitrary, but must match on both sides (bridge.js PHONE_FINGERPRINT)
     static let phoneFingerprint = "CA612C488CBB19EE1601EAFFFE084ED6AC674AF264A861D9101CF1A3A191693E"
 
     let watchPackage: String
     // appverify GetAppid: package + "_" + public key of the developer certificate (computed by WatchAppCatalog)
-    private let watchFingerprint: String
+    let watchFingerprint: String
 
     // Wear Engine recommends at most 1 KB per message
     static let maxMessageBytes = 1000

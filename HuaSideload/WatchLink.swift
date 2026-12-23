@@ -1565,6 +1565,15 @@ final class WatchLink: NSObject, ObservableObject {
 // MARK: - What features use from the core
 
 extension WatchLink: WatchFeatureHost {
+    // Fichier adresse a une appli de la montre, qui le recoit dans internal://app/ (type 7, comme les icones de notification)
+    func sendFile(_ data: [UInt8], name: String, to package: String) async throws {
+        guard let bridge = self.bridge(for: package) else { throw HuaweiAuthError.unexpected("Appli de montre inconnue") }
+        let addressee = FileUpload.Addressee(source: WatchAppBridge.phonePackage, destination: package,
+                                             sourceFingerprint: WatchAppBridge.phoneFingerprint,
+                                             destinationFingerprint: bridge.watchFingerprint)
+        try await session.uploadFile(data, name: name, type: NotificationIcon.fileType, to: addressee) { _ in }
+    }
+
     func bridge(for package: String) -> WatchAppBridge? {
         if let bridge = bridges[package] { return bridge }
         guard let fingerprint = (WatchAppCatalog.app(for: package) ?? importedApps.first { $0.package == package })?.fingerprint else { return nil }

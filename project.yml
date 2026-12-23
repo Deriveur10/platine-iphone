@@ -38,6 +38,7 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}
+        NSPhotoLibraryUsageDescription: Pour afficher tes photos sur ta montre. Elles sont envoyées en Bluetooth, jamais sur Internet.
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
     settings:
       base:
