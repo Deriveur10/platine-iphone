@@ -12,6 +12,7 @@ jobs:
       - run: |
           mkdir -p t/Sources/HuaSideloadParsing t/Tests/HuaSideloadParsingTests
           cp HuaSideload/HuaweiProtocol.swift HuaSideload/Sommeil.swift t/Sources/HuaSideloadParsing/
+          echo 'func L(_ en: String, _ tr: String) -> String { en }' > t/Sources/HuaSideloadParsing/L.swift
           cp Tests/HuaSideloadParsingTests/SommeilTests.swift t/Tests/HuaSideloadParsingTests/
           cat > t/Package.swift <<'P'
           // swift-tools-version:5.9
