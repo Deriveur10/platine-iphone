@@ -276,13 +276,14 @@ final class OutilsFeature: WatchFeature, ObservableObject {
         try await lireCommandes()
         guard accepte(0x08, 0x03) else { throw Erreur.absente }
         let reponse = try await demander(0x08, 0x03, HuaweiTLV().with(0x01), "Réveils")
-        let liste = dans(reponse, 0x81)?.items.filter { $0.tag == 0x82 } ?? []
-        reveils = liste.compactMap { element in
+        let liste: [(tag: UInt8, value: [UInt8])] = (dans(reponse, 0x81)?.items ?? []).filter { $0.tag == 0x82 }
+        let lus: [Reveil] = liste.compactMap { element -> Reveil? in
             guard let r = try? HuaweiTLV.parse(element.value), let place = r.int(0x03), (1...5).contains(place), let horaire = r.int(0x05),
                   horaire >> 8 < 24, horaire & 0xFF < 60 else { return nil } // une place sans horaire est vide
             return Reveil(id: place, actif: r.int(0x04) == 1, heure: horaire >> 8, minute: horaire & 0xFF, jours: (r.int(0x06) ?? 0) & 127,
                           nom: r.value(0x07).map { String(decoding: $0, as: UTF8.self) } ?? "Réveil")
-        }.sorted { $0.id < $1.id }
+        }
+        reveils = lus.sorted { $0.id < $1.id }
         reveilsLus = true
     }
 
