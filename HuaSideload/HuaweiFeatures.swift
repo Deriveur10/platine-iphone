@@ -251,7 +251,7 @@ enum P2P {
     // 0xCE (206) = general communication failure (app closed or peer identity mismatch, per Huawei's FAQ)
     enum Code {
         static let ok = 0xCF
-        static let pingReply = 0xCD
+        static let pingReply = 0xCA
     }
 
     struct Message {
