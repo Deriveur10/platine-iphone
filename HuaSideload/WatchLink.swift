@@ -1487,6 +1487,7 @@ final class WatchLink: NSObject, ObservableObject {
     }
 
     private func handle(_ packet: HuaweiPacket) {
+        if isPaired { for feature in features { feature.paquetRecu(packet.serviceId, packet.commandId, packet.tlv) } }
         var header = String(format: L("Packet: service 0x%02X, command 0x%02X", "Paket: servis 0x%02X, komut 0x%02X"), packet.serviceId, packet.commandId)
         if packet.isEncrypted { header += L(" (encrypted, could not decrypt)", " (şifreli, çözülemedi)") }
         append(.received, header)
@@ -1576,7 +1577,22 @@ extension WatchLink: WatchFeatureHost {
 
     // Voir LiaisonFeature.swift
     func annoncerTelephone() async -> [String] {
-        await session.annoncerTelephone(nomMontre: connectedName ?? "")
+        await session.annoncerTelephone(nomMontre: connectedName ?? "", dejaConfiguree: !session.isLitePairing && UserDefaults.standard.bool(forKey: Self.pairingSetupKey))
+    }
+
+    // Voir OutilsFeature.swift
+    func demander(_ service: UInt8, _ command: UInt8, _ contenu: HuaweiTLV, nom: String) async throws -> HuaweiTLV? {
+        try await session.request(service, command, contenu, label: nom, sliced: true, timeout: 6).tlv
+    }
+
+    func commandesMontre(_ liste: [(service: UInt8, commands: [UInt8])]) async throws -> [UInt8: [UInt8]] {
+        try await session.supportedCommands(liste)
+    }
+
+    func capacitesMontre() async throws -> [UInt8] { try await session.expandCapabilities() }
+
+    func envoyerPaquet(_ service: UInt8, _ command: UInt8, _ contenu: HuaweiTLV, chiffre: Bool) {
+        session.send(service, command, contenu, encrypted: chiffre)
     }
 
     // L'appli de la montre est-elle la ? 0xCA = ouverte, 0xCF = message recu (Wear Engine)

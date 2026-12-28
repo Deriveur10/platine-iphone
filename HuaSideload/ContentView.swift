@@ -3,7 +3,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct ContentView: View {
-    @StateObject private var link = WatchLink()
+    @ObservedObject var link: WatchLink
     // Changing the language re-renders the screen; L() reads the same setting
     @AppStorage(AppLanguage.storageKey) private var language = AppLanguage.current.rawValue
     @State private var copied = false

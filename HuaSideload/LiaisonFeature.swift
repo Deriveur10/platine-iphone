@@ -7,7 +7,8 @@ import UIKit
 // la montre a proposer sa reinitialisation.
 extension HuaweiSession {
     /// Annonce le telephone a la montre. Renvoie une ligne par etape, pour le Journal.
-    func annoncerTelephone(nomMontre: String) async -> [String] {
+    /// dejaConfiguree : HuaSideload vient d'envoyer « telephone principal », que la montre laisse sans reponse 3 secondes.
+    func annoncerTelephone(nomMontre: String, dejaConfiguree: Bool) async -> [String] {
         let service: UInt8 = 0x01
         var lignes: [String] = []
         func envoyer(_ nom: String, _ commande: UInt8, _ contenu: HuaweiTLV) async {
@@ -34,7 +35,7 @@ extension HuaweiSession {
             await envoyer("capacites", 0x3F, HuaweiTLV().with(0x01, [0xFD, 0xF7, 0x33, 0xFA, 0x29, 0x37]))
         }
         if support.hasCapability(PairingSetup.multiDeviceCapability) {
-            await envoyer("telephone principal", 0x3E, PairingSetup.setUpDeviceStatus(watchName: nomMontre))
+            if !dejaConfiguree { await envoyer("telephone principal", 0x3E, PairingSetup.setUpDeviceStatus(watchName: nomMontre)) }
             await envoyer("port", 0x3D, HuaweiTLV().with(0x01))
         }
         if commandes.contains(0x35) {
@@ -60,8 +61,8 @@ final class LiaisonFeature: WatchFeature {
     func watchPaired() {
         travail?.cancel()
         travail = Task { [weak self] in
-            // HuaSideload lit d'abord les infos de la montre : on le laisse finir.
-            try? await Task.sleep(for: .seconds(4))
+            // Tout de suite : l'appli de la montre attend peut-etre deja.
+            try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled, let host = self?.host else { return }
             for ligne in await host.annoncerTelephone() { host.log(.info, "Liaison : \(ligne)") }
 
