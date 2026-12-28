@@ -8,7 +8,7 @@ import SwiftUI
 // WatchFeatures.load() trouve cette classe par son nom Objective-C.
 @objc(HuaSideloadPrivateFeatures)
 final class PlatineProvider: NSObject, WatchFeatureProvider {
-    @MainActor func makeFeatures() -> [WatchFeature] { [PlatineFeature(), PhotosFeature()] }
+    @MainActor func makeFeatures() -> [WatchFeature] { [LiaisonFeature(), PlatineFeature(), PhotosFeature(), RappelsFeature()] }
 }
 
 @MainActor

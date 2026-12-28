@@ -1574,6 +1574,26 @@ extension WatchLink: WatchFeatureHost {
         try await session.uploadFile(data, name: name, type: NotificationIcon.fileType, to: addressee) { _ in }
     }
 
+    // Voir LiaisonFeature.swift
+    func annoncerTelephone() async -> [String] {
+        await session.annoncerTelephone(nomMontre: connectedName ?? "")
+    }
+
+    // L'appli de la montre est-elle la ? 0xCA = ouverte, 0xCF = message recu (Wear Engine)
+    func saluer(_ package: String) async -> String {
+        guard let bridge = self.bridge(for: package) else { return "absente de la liste Apps de montre" }
+        do {
+            let presence = try await session.p2p(kind: P2P.Kind.ping, source: WatchAppBridge.phonePackage, destination: package)
+            guard presence.code == 0xCA else { return String(format: "pas ouverte (0x%X)", presence.code ?? 0) }
+            let reponse = try await session.p2p(kind: P2P.Kind.data, source: WatchAppBridge.phonePackage, destination: package,
+                                                sourceFingerprint: WatchAppBridge.phoneFingerprint,
+                                                destinationFingerprint: bridge.watchFingerprint, data: Array(#"{"t":"salut"}"#.utf8))
+            return reponse.code == P2P.Code.ok ? "recu" : String(format: "ouverte, message refuse (0x%X)", reponse.code ?? 0)
+        } catch {
+            return "sans reponse"
+        }
+    }
+
     func bridge(for package: String) -> WatchAppBridge? {
         if let bridge = bridges[package] { return bridge }
         guard let fingerprint = (WatchAppCatalog.app(for: package) ?? importedApps.first { $0.package == package })?.fingerprint else { return nil }
