@@ -16,7 +16,6 @@ protocol WatchFeature: AnyObject {
     func attach(to host: WatchFeatureHost)
     func watchPaired()
     func connectionLost()
-    func paquetRecu(_ paquet: HuaweiPacket)
     // A JSON message from a watch app; return true if handled
     func handle(_ message: [String: Any], from package: String) async -> Bool
     func musicScreenOpened()
@@ -32,7 +31,6 @@ protocol WatchFeature: AnyObject {
 extension WatchFeature {
     var ownsMusicScreen: Bool { false }
     func watchPaired() {}
-    func paquetRecu(_ paquet: HuaweiPacket) {}
     func connectionLost() {}
     func musicScreenOpened() {}
     func musicButton(_ button: MusicControl.Button?, volume: Int?) {}
@@ -45,13 +43,8 @@ extension WatchFeature {
 @MainActor
 protocol WatchFeatureHost: AnyObject {
     var isPaired: Bool { get }
-    func sendFile(_ data: [UInt8], name: String, to package: String) async throws
     func annoncerTelephone() async -> [String]
     func saluer(_ package: String) async -> String
-    func demander(_ service: UInt8, _ command: UInt8, _ contenu: HuaweiTLV, nom: String) async throws -> HuaweiTLV?
-    func commandesMontre(_ liste: [(service: UInt8, commands: [UInt8])]) async throws -> [UInt8: [UInt8]]
-    func capacitesMontre() async throws -> [UInt8]
-    func envoyerPaquet(_ service: UInt8, _ command: UInt8, _ contenu: HuaweiTLV, chiffre: Bool)
     // Bridge for messaging a watch app (the package must belong to a .bin bundled in the app)
     func bridge(for package: String) -> WatchAppBridge?
     // The two lines, play/pause icon and volume (percent) on the watch's built-in music screen

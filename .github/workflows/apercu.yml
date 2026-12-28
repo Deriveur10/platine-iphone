@@ -40,9 +40,9 @@ jobs:
           mkdir -p captures
           for mode in light dark; do
             xcrun simctl ui "$ID" appearance $mode
-            for page in resume sante sommeil fonctions reveils meteo seances reglages; do
+            for page in rappels reglages refus; do
               SIMCTL_CHILD_APERCU=$page xcrun simctl launch --terminate-running-process "$ID" com.example.huasideload
-              sleep 4
+              sleep 14
               xcrun simctl io "$ID" screenshot "captures/$mode-$page.png"
             done
           done
