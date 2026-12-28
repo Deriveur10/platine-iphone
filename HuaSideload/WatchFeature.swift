@@ -16,7 +16,7 @@ protocol WatchFeature: AnyObject {
     func attach(to host: WatchFeatureHost)
     func watchPaired()
     func connectionLost()
-    func paquetRecu(_ service: UInt8, _ commande: UInt8, _ contenu: HuaweiTLV?)
+    func paquetRecu(_ paquet: HuaweiPacket)
     // A JSON message from a watch app; return true if handled
     func handle(_ message: [String: Any], from package: String) async -> Bool
     func musicScreenOpened()
@@ -32,7 +32,7 @@ protocol WatchFeature: AnyObject {
 extension WatchFeature {
     var ownsMusicScreen: Bool { false }
     func watchPaired() {}
-    func paquetRecu(_ service: UInt8, _ commande: UInt8, _ contenu: HuaweiTLV?) {}
+    func paquetRecu(_ paquet: HuaweiPacket) {}
     func connectionLost() {}
     func musicScreenOpened() {}
     func musicButton(_ button: MusicControl.Button?, volume: Int?) {}

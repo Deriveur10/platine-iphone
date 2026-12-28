@@ -199,6 +199,11 @@ final class HuaweiSession {
     func receive(_ packet: HuaweiPacket) -> HuaweiPacket {
         var packet = packet
         logDiagnostics(packet)
+        if packet.tlv == nil, packet.body.starts(with: [0x7C, 0x01, 0x01]), let key = sessionKey, let link,
+           let tlv = try? HuaweiTLV.parse(packet.body), let iv = tlv.value(0x7D), let cipher = tlv.value(0x7E),
+           let clair = try? (link.usesGCM ? HCrypto.gcmOpen(cipher, key: key, nonce: iv) : HCrypto.cbcDecrypt(cipher, key: key, iv: iv)) {
+            packet = HuaweiPacket(serviceId: packet.serviceId, commandId: packet.commandId, body: clair)
+        }
         if packet.isEncrypted {
             if let tlv = packet.tlv, let key = sessionKey, let link,
                let iv = tlv.value(0x7D), let cipher = tlv.value(0x7E) {

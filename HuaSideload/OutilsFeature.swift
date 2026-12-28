@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 
-// Extension de HuaSideload (AGPL-3.0) : reveils, meteo, seances de sport, capteurs sante, trouver la montre et l'iPhone.
+// Extension de HuaSideload (AGPL-3.0) : reveils, sommeil, meteo, seances de sport, capteurs sante, trouver la montre et l'iPhone.
 // Messages repris de Gadgetbridge et de JoyoFit (AGPL-3.0-or-later, github.com/dzulfikar08/joyofit).
 // Aucun serveur Huawei. Seule la meteo passe par Internet : Open-Meteo recoit la ville choisie, rien d'autre.
 
@@ -146,11 +146,14 @@ struct Meteo: Decodable {
 @MainActor
 final class OutilsFeature: WatchFeature, ObservableObject {
     enum Erreur: LocalizedError {
-        case absente, refus(Int), internet, ville
+        case absente, compte, occupee, coupure, refus(Int), internet, ville
 
         var errorDescription: String? {
             switch self {
             case .absente: return "Ta montre ne propose pas cette fonction."
+            case .occupee: return "Lecture déjà en cours."
+            case .coupure: return "La lecture s’est arrêtée. Réessaie, la montre près de l’iPhone."
+            case .compte: return "La montre ne reconnaît pas l’iPhone. Vérifie ton compte Huawei dans Réglages."
             case .refus(let code): return String(format: "La montre a refusé (0x%X).", code)
             case .internet: return "Météo injoignable. Vérifie Internet."
             case .ville: return "Ville introuvable."
@@ -168,6 +171,10 @@ final class OutilsFeature: WatchFeature, ObservableObject {
         .flatMap { try? JSONDecoder().decode(Ville.self, from: $0) }
     @Published private(set) var occupe = false
     @Published private(set) var telephoneSonne = false
+    @Published private(set) var compteRefuse = false
+    @Published private(set) var nuits: [Nuit] = []
+    @Published private(set) var sommeilLu = false
+    @Published private(set) var capteurs: [Capteur] = []
     @Published private(set) var montreSonne = false
     @Published var message: String?
 
@@ -176,6 +183,7 @@ final class OutilsFeature: WatchFeature, ObservableObject {
     private var capacites: [UInt8] = []
     private var demarrage: Task<Void, Never>?
     private var envoiMeteo = false
+    private var fichier: (service: UInt8, numero: UInt8, recu: [UInt8])?
     private var lecteur: AVAudioPlayer?
 
     var watchPackages: [String] { [] }
@@ -190,6 +198,7 @@ final class OutilsFeature: WatchFeature, ObservableObject {
             guard !Task.isCancelled, let self else { return }
             do {
                 try await self.lireCommandes()
+                try? await self.lireSommeil()
                 if self.ville != nil { try await self.envoyerMeteo() }
             } catch {
                 self.host?.log(.error, "Outils : \(error)")
@@ -202,13 +211,20 @@ final class OutilsFeature: WatchFeature, ObservableObject {
         commandes = [:]
         capacites = []
         montreSonne = false
+        compteRefuse = false
+        fichier = nil
         arreterSonnerie(prevenir: false)
     }
 
     func handle(_ message: [String: Any], from package: String) async -> Bool { false }
 
     /// Ce que la montre envoie d'elle-meme.
-    func paquetRecu(_ service: UInt8, _ commande: UInt8, _ contenu: HuaweiTLV?) {
+    func paquetRecu(_ paquet: HuaweiPacket) {
+        let service = paquet.serviceId, commande = paquet.commandId, contenu = paquet.tlv
+        if commande == 0x05, let f = fichier, f.service == service {
+            morceauRecu(f, paquet.body)
+            return
+        }
         if service == 0x0B, commande == 0x01 {
             if (contenu?.int(0x01) ?? 0) != 0 { sonner() } else { arreterSonnerie(prevenir: false) }
         } else if service == 0x0F, commande == 0x04 {
@@ -233,9 +249,11 @@ final class OutilsFeature: WatchFeature, ObservableObject {
             (service: 0x17, commands: [0x07, 0x08]),
         ])
         capacites = (try? await host.capacitesMontre()) ?? []
+        capteurs = Capteur.allCases.filter { accepte($0.commande.service, $0.commande.commande) }
         let liste = commandes.sorted { $0.key < $1.key }
             .map { String(format: "%02X:", $0.key) + $0.value.map { String(format: "%02X", $0) }.joined(separator: ",") }
-        host.log(.info, "Outils : commandes " + liste.joined(separator: " "))
+        host.log(.info, "Outils : commandes " + liste.joined(separator: " ")
+            + " capacites " + capacites.map { String(format: "%02X", $0) }.joined())
     }
 
     private func accepte(_ service: UInt8, _ commande: UInt8) -> Bool { commandes[service]?.contains(commande) == true }
@@ -248,7 +266,11 @@ final class OutilsFeature: WatchFeature, ObservableObject {
     private func demander(_ service: UInt8, _ commande: UInt8, _ contenu: HuaweiTLV, _ nom: String) async throws -> HuaweiTLV {
         guard let host, host.isPaired else { throw Erreur.absente }
         let reponse = try await host.demander(service, commande, contenu, nom: nom) ?? HuaweiTLV()
-        if let code = reponse.int(0x7F), code != 0x186A0, code != 0x186A3 { throw Erreur.refus(code) }
+        if let code = reponse.int(0x7F), code != 0x186A0, code != 0x186A3 {
+            // 100004 : la montre coupe tout environ 25 s apres la connexion si elle n'a pas recu le compte Huawei.
+            if code == 100_004 { compteRefuse = true; throw Erreur.compte }
+            throw Erreur.refus(code)
+        }
         return reponse
     }
 
@@ -309,6 +331,97 @@ final class OutilsFeature: WatchFeature, ObservableObject {
         if liste.isEmpty { contenu = contenu.with(0x82, HuaweiTLV().with(0x03, [1]).serialize()) }
         try await demander(0x08, 0x01, HuaweiTLV().with(0x81, contenu.serialize()), "Écriture des réveils")
         try await lireReveils() // ce que la montre a vraiment retenu
+    }
+
+    // MARK: - Sommeil (service 2C, ou 0A sur les montres plus anciennes)
+
+    func lireSommeil() async throws {
+        guard fichier == nil else { return } // deja en route
+        try await lireCommandes()
+        let fin = Int(Date().timeIntervalSince1970), debut = fin - 7 * 86400
+        var lues: [Nuit] = []
+        if capacite(143) {
+            let f = try await telecharger("sequence_data", type: 0x16, de: debut, a: fin, dictionnaire: FichierSommeil.dictionnaire)
+            lues = FichierSommeil.nuits(f, heureDuCoucher: capacite(199))
+        } else {
+            var f: [UInt8] = []
+            do { f = try await telecharger("sleep_state.bin", type: 0x0E, de: debut, a: fin) } catch Erreur.compte { throw Erreur.compte } catch {
+                f = try await telechargerAncien("sleep_state.bin", de: debut, a: fin)
+            }
+            lues = FichierSommeil.plages(f)
+        }
+        nuits = lues.sorted { $0.fin > $1.fin }
+        sommeilLu = true
+        host?.log(.info, "Sommeil : \(nuits.count) nuits, detaillees \(nuits.filter(\.detaillee).count)")
+    }
+
+    private func telecharger(_ nom: String, type: UInt8, de debut: Int, a fin: Int, dictionnaire: Int = 0) async throws -> [UInt8] {
+        var ordre = HuaweiTLV().with(0x01, Array(nom.utf8)).with(0x02, [type]).with(0x05, Self.entier(debut)).with(0x06, Self.entier(fin))
+        if dictionnaire > 0 { ordre = ordre.with(0x0C, Self.entier(dictionnaire)) }
+        let depart: HuaweiTLV
+        do { depart = try await demander(0x2C, 0x01, ordre, "Fichier \(nom)") } catch Erreur.refus(let code) {
+            host?.log(.info, "Fichier \(nom) : rien a lire (\(code))")
+            return []
+        }
+        guard let numero = depart.value(0x03)?.last, let taille = depart.int(0x04) else { throw Erreur.absente }
+        guard taille > 0, taille < 4_000_000 else { return [] } // FFFFFFFF : pas de donnees
+        let regles = try await demander(0x2C, 0x03, HuaweiTLV().with(0x01, [numero]).with(0x02).with(0x03).with(0x04).with(0x05), "Détails de \(nom)")
+        let enClair = (regles.int(0x05) ?? 0) != 0
+        let recu = try await recevoir(service: 0x2C, numero: numero, taille: taille, bloc: regles.int(0x04) ?? 0, attente: regles.int(0x02) ?? 0) { position, quantite in
+            let demande = HuaweiTLV().with(0x01, [numero]).with(0x02, Self.entier(position)).with(0x03, Self.entier(quantite))
+            self.host?.envoyerPaquet(0x2C, 0x04, demande, chiffre: !enClair)
+        }
+        host?.envoyerPaquet(0x2C, 0x06, HuaweiTLV().with(0x01, [numero]).with(0x02, [1]), chiffre: true)
+        return recu
+    }
+
+    private func telechargerAncien(_ nom: String, de debut: Int, a fin: Int) async throws -> [UInt8] {
+        let periode = HuaweiTLV().with(0x04, Self.entier(debut)).with(0x05, Self.entier(fin))
+        let depart = try await demander(0x0A, 0x01, HuaweiTLV().with(0x02, [1]).with(0x83, periode.serialize()), "Fichiers de sommeil")
+        let noms = String(decoding: depart.value(0x01) ?? [], as: UTF8.self).split(separator: ";").map(String.init)
+        guard noms.contains(nom) else { return [] }
+        let regles = try await demander(0x0A, 0x02, HuaweiTLV().with(0x06, [1]), "Réglages du transfert")
+        let infos = try await demander(0x0A, 0x03, HuaweiTLV().with(0x01, Array(nom.utf8)), "Détails de \(nom)")
+        guard let taille = infos.int(0x02), taille > 0, taille < 4_000_000 else { return [] }
+        let recu = try await recevoir(service: 0x0A, numero: 0, taille: taille, bloc: regles.int(0x04) ?? 0, attente: regles.int(0x05) ?? 0) { position, quantite in
+            let demande = HuaweiTLV().with(0x01, Array(nom.utf8)).with(0x02, Self.entier(position)).with(0x03, Self.entier(quantite))
+            self.host?.envoyerPaquet(0x0A, 0x04, demande, chiffre: true)
+        }
+        host?.envoyerPaquet(0x0A, 0x06, HuaweiTLV().with(0x06, [1]), chiffre: true)
+        return recu
+    }
+
+    private func recevoir(service: UInt8, numero: UInt8, taille: Int, bloc: Int, attente: Int, demande: (Int, Int) -> Void) async throws -> [UInt8] {
+        guard bloc > 0 else { throw Erreur.absente }
+        guard fichier == nil else { throw Erreur.occupee }
+        fichier = (service, numero, [])
+        defer { fichier = nil }
+        let patience = Double(min(max(attente, 5), 15))
+        while true {
+            guard let position = fichier?.recu.count else { throw Erreur.coupure }
+            if position >= taille { break }
+            let but = min(taille, position + bloc)
+            demande(position, but - position)
+            var dernier = position, depuis = Date()
+            while true {
+                guard let n = fichier?.recu.count else { throw Erreur.coupure }
+                if n >= but { break }
+                if n > dernier { dernier = n; depuis = Date() }
+                if Date().timeIntervalSince(depuis) > patience { throw Erreur.coupure }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        return Array((fichier?.recu ?? []).prefix(taille))
+    }
+
+    /// 2C : numero du fichier, position sur 4 octets, un octet inconnu, puis les donnees. 0A : numero de paquet, puis les donnees.
+    private func morceauRecu(_ f: (service: UInt8, numero: UInt8, recu: [UInt8]), _ corps: [UInt8]) {
+        if f.service == 0x2C {
+            guard corps.count > 6, corps[0] == f.numero, corps[1...4].reduce(0, { $0 << 8 | Int($1) }) == f.recu.count else { return }
+            fichier?.recu += corps[6...]
+        } else if corps.count > 1 {
+            fichier?.recu += corps[1...]
+        }
     }
 
     // MARK: - Seances de sport (service 17)
@@ -535,4 +648,36 @@ final class OutilsFeature: WatchFeature, ObservableObject {
         }
         return HuaweiTLV().with(0x81, heures.serialize()).with(0x90, jours.serialize())
     }
+
+    #if targetEnvironment(simulator)
+    /// Donnees inventees pour photographier les ecrans dans le simulateur. N'existe pas dans l'appli installee.
+    func exemples() {
+        capteurs = [.coeur, .oxygene, .sommeil]
+        reveils = [Reveil(id: 1, heure: 7, minute: 0, jours: 31, nom: "Réveil"), Reveil(id: 2, actif: false, heure: 9, minute: 30, jours: 96, nom: "Week-end")]
+        reveilsLus = true
+        let matin = Calendar.current.date(bySettingHour: 7, minute: 10, second: 0, of: Date())!
+        nuits = (0..<5).map { n in
+            var instant = matin.addingTimeInterval(Double(-n) * 86400 - 7.6 * 3600)
+            let suite: [(Int, Int)] = [(1, 22), (3, 48), (1, 35), (2, 18), (1, 40), (3, 36), (1, 30), (4, 6), (1, 28), (2, 31), (1, 52), (3, 14), (1, 26), (2, 40), (4, 4), (1, 26)]
+            return Nuit(morceaux: suite.map { phase, minutes in
+                let debut = instant
+                instant += Double(minutes + n) * 60
+                return .init(debut: debut, fin: instant, phase: PhaseSommeil(rawValue: phase))
+            }, score: 84 - n * 3, coeur: 56, oxygene: 97, respiration: 14)
+        }
+        sommeilLu = true
+        seances = [Seance(id: 1, type: 1, debut: matin, fin: matin.addingTimeInterval(1920), calories: 312, distance: 5240, pas: 5400),
+                   Seance(id: 2, type: 140, debut: matin.addingTimeInterval(-90000), fin: matin.addingTimeInterval(-87300), calories: 210, distance: nil, pas: nil)]
+        seancesLues = true
+        ville = Ville(nom: "Paris", latitude: 48.85, longitude: 2.35)
+        let heure = Int(Date().timeIntervalSince1970) / 3600 * 3600
+        let codes = [2, 2, 3, 61, 61, 63, 3, 2, 1, 0, 0, 1]
+        meteo = Meteo(current: .init(time: heure, temperature_2m: 11.6, relative_humidity_2m: 79, apparent_temperature: 9.5, weather_code: 2,
+                                     wind_speed_10m: 10.5, wind_direction_10m: 264, uv_index: 1),
+                      hourly: .init(time: (0..<30).map { heure + $0 * 3600 }, temperature_2m: (0..<30).map { 9 + 4 * sin(Double($0) / 4) },
+                                    weather_code: (0..<30).map { codes[$0 % 12] }, precipitation_probability: nil, uv_index: nil),
+                      daily: .init(time: (0..<8).map { heure + $0 * 86400 }, weather_code: [2, 61, 63, 3, 1, 0, 2, 3], temperature_2m_max: [12, 10, 9, 8, 11, 13, 12, 10],
+                                   temperature_2m_min: [7, 6, 5, 2, 1, 4, 6, 5], sunrise: (0..<8).map { _ in nil }, sunset: (0..<8).map { _ in nil }))
+    }
+    #endif
 }

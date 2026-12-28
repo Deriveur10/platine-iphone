@@ -1487,7 +1487,7 @@ final class WatchLink: NSObject, ObservableObject {
     }
 
     private func handle(_ packet: HuaweiPacket) {
-        if isPaired { for feature in features { feature.paquetRecu(packet.serviceId, packet.commandId, packet.tlv) } }
+        if isPaired { for feature in features { feature.paquetRecu(packet) } }
         var header = String(format: L("Packet: service 0x%02X, command 0x%02X", "Paket: servis 0x%02X, komut 0x%02X"), packet.serviceId, packet.commandId)
         if packet.isEncrypted { header += L(" (encrypted, could not decrypt)", " (şifreli, çözülemedi)") }
         append(.received, header)
@@ -1579,6 +1579,43 @@ extension WatchLink: WatchFeatureHost {
     func annoncerTelephone() async -> [String] {
         await session.annoncerTelephone(nomMontre: connectedName ?? "", dejaConfiguree: !session.isLitePairing && UserDefaults.standard.bool(forKey: Self.pairingSetupKey))
     }
+
+    // Voir Interface.swift : le compte Huawei, sans lequel la montre refuse tout (100004)
+    var compteConnu: Bool { !Self.huaweiAccountId.isEmpty }
+    var compteEnvoye: Bool { compteConnu && UserDefaults.standard.bool(forKey: Self.pairingSetupKey) }
+
+    func enregistrerCompte(_ texte: String) -> Bool {
+        if !(texte.isEmpty && compteConnu) {
+            guard let numero = PairingSetup.normalizedAccountId(texte) else { return false }
+            CredentialStore.shared.set(numero, for: CredentialStore.huaweiAccountKey)
+        }
+        UserDefaults.standard.set(true, forKey: Self.pairingSetupKey)
+        objectWillChange.send()
+        // Le compte part juste apres l'association : on repart d'une liaison neuve (didDisconnectPeripheral se reconnecte).
+        if let peripheral, connectedName != nil {
+            wantsConnection = true
+            central.cancelPeripheralConnection(peripheral)
+        }
+        return true
+    }
+
+    #if targetEnvironment(simulator)
+    func exemples() {
+        connectedName = "HUAWEI WATCH FIT 5"
+        battery = 78
+        healthLoading = true // evite une vraie lecture
+        healthTotals = .init(steps: 6420, calories: 260, distance: 4900)
+        let debut = Date().addingTimeInterval(-24 * 3600)
+        healthSamples = (0..<288).map { i in
+            let vague = 62 + 14 * sin(Double(i) / 23) + Double(i * 37 % 11)
+            var m = HealthData.Sample(time: debut.addingTimeInterval(Double(i) * 300))
+            m.heartRate = i > 110 && i < 122 ? nil : Int(vague)
+            m.spo2 = i % 12 == 0 ? 95 + i / 12 % 5 : nil
+            return m
+        }
+        isPaired = true
+    }
+    #endif
 
     // Voir OutilsFeature.swift
     func demander(_ service: UInt8, _ command: UInt8, _ contenu: HuaweiTLV, nom: String) async throws -> HuaweiTLV? {
